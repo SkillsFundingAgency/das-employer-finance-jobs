@@ -2,13 +2,15 @@ using Microsoft.Azure.Functions.Worker;
 using Microsoft.Azure.Functions.Worker.Http;
 using Microsoft.DurableTask.Client;
 using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Options;
 using System.Net;
 using SFA.DAS.Employer.Finance.Jobs.Functions.FundingProjection.Handlers;
 using SFA.DAS.Employer.Finance.Jobs.Functions.FundingProjection.Models;
+using SFA.DAS.Employer.Finance.Jobs.Infrastructure.Configuration;
 
 namespace SFA.DAS.Employer.Finance.Jobs.Functions.FundingProjection.Functions.HttpTriggers;
 
-public class FundingProjectionHttpTrigger(ILogger<FundingProjectionHttpTrigger> logger)
+public class FundingProjectionHttpTrigger(ILogger<FundingProjectionHttpTrigger> logger, IOptions<FundingProjectionOptions> options)
 {
     // This function is triggered by an HTTP POST request to start the funding projection orchestration.
     [Function(nameof(FundingProjectionHttpTrigger))]
@@ -25,7 +27,7 @@ public class FundingProjectionHttpTrigger(ILogger<FundingProjectionHttpTrigger> 
         }
 
         var correlationId = Guid.NewGuid().ToString();
-        var instanceId = await FundingProjectionOrchestrationHandler.StartAsync(client, input, logger, correlationId);
+        var instanceId = await FundingProjectionOrchestrationHandler.StartAsync(client, input, options.Value, logger, correlationId);
         var response = request.CreateResponse(HttpStatusCode.Accepted);
         await response.WriteAsJsonAsync(new { instanceId, correlationId });
         return response;

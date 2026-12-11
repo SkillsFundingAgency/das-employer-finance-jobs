@@ -21,9 +21,29 @@ public class WhenCallingTheEmployerFinanceJobsOuterApi
     {
         var jobId = Guid.NewGuid();
         yield return new TestCaseData(
-                new ImportCommittedLearnersRequest(new ImportCommittedLearnersRequestData(12345, new DateTime(2026, 1, 1, 0, 0, 0, DateTimeKind.Utc))),
-                $"{BaseUrl}api/apprenticeship/import-learners")
-            .SetName("ImportCommittedLearnersRequest");
+                new GetImportLearnersContextRequest(12345),
+                $"{BaseUrl}api/apprenticeship/import-learners/context?accountId=12345")
+            .SetName("GetImportLearnersContextRequest");
+        yield return new TestCaseData(
+                new GetCommittedApprenticeshipsRequest(12345, false, null, 1, 100),
+                $"{BaseUrl}api/apprenticeship/import-learners/apprenticeships?accountId=12345&isTransferOut=false&pageNumber=1&pageSize=100")
+            .SetName("GetCommittedApprenticeshipsRequest_NeverImported");
+        yield return new TestCaseData(
+                new GetCommittedApprenticeshipsRequest(12345, true, new DateTime(2026, 1, 1, 10, 30, 0, DateTimeKind.Utc), 2, 100),
+                $"{BaseUrl}api/apprenticeship/import-learners/apprenticeships?accountId=12345&isTransferOut=true&pageNumber=2&pageSize=100&lastSuccessfulImportDate=2026-01-01T10%3A30%3A00.0000000Z")
+            .SetName("GetCommittedApprenticeshipsRequest_Incremental");
+        yield return new TestCaseData(
+                new ProcessApprenticeshipsRequest(new ProcessApprenticeshipsRequestData(12345, null, [], [])),
+                $"{BaseUrl}api/apprenticeship/import-learners/apprenticeships/process")
+            .SetName("ProcessApprenticeshipsRequest");
+        yield return new TestCaseData(
+                new GetApprenticeshipsAwaitingPaymentRequest(12345, new DateOnly(2025, 11, 1)),
+                $"{BaseUrl}api/apprenticeship/import-learners/awaiting-payment?accountId=12345&paymentDate=2025-11-01")
+            .SetName("GetApprenticeshipsAwaitingPaymentRequest");
+        yield return new TestCaseData(
+                new ProcessAwaitingPaymentRequest(new ProcessAwaitingPaymentRequestData(12345, new DateOnly(2025, 11, 1), [])),
+                $"{BaseUrl}api/apprenticeship/import-learners/awaiting-payment/process")
+            .SetName("ProcessAwaitingPaymentRequest");
         yield return new TestCaseData(
                 new PostJobRequest(jobId, new PostJobRequestData
                 {
@@ -54,8 +74,8 @@ public class WhenCallingTheEmployerFinanceJobsOuterApi
     {
         var handler = new StubHttpMessageHandler(_ => new HttpResponseMessage(HttpStatusCode.OK));
 
-        var response = await CreateClient(handler).PostWithResponseCodeAsync<ImportCommittedLearnersResponse>(
-            new ImportCommittedLearnersRequest(new ImportCommittedLearnersRequestData(12345, new DateTime(2026, 1, 1, 0, 0, 0, DateTimeKind.Utc))));
+        var response = await CreateClient(handler).PostWithResponseCodeAsync<ImportLearnersBatchResponse>(
+            new ProcessApprenticeshipsRequest(new ProcessApprenticeshipsRequestData(12345, null, [], [])));
 
         response.StatusCode.Should().Be(HttpStatusCode.OK);
         response.Body.Should().BeNull();
