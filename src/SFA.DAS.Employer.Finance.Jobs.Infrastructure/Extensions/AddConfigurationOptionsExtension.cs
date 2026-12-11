@@ -38,6 +38,7 @@ public static class AddConfigurationOptionsExtension
         services.AddSingleton(cfg => cfg.GetRequiredService<IOptions<ImportPaymentsOptions>>().Value);
 
         services.Configure<ExpireFundsOptions>(configuration.GetSection(nameof(ExpireFundsOptions)));
+        services.Configure<FundingProjectionOptions>(configuration.GetSection(nameof(FundingProjectionOptions)));
 
         services.Configure<EmployerFinanceJobsOuterApiConfiguration>(configuration.GetSection(nameof(EmployerFinanceJobsOuterApiConfiguration)));
         services.AddSingleton(cfg => cfg.GetRequiredService<IOptions<EmployerFinanceJobsOuterApiConfiguration>>().Value);

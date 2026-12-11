@@ -3,6 +3,7 @@ using Microsoft.DurableTask.Client;
 using Microsoft.Extensions.Logging;
 using SFA.DAS.Employer.Finance.Jobs.Functions.FundingProjection.Models;
 using SFA.DAS.Employer.Finance.Jobs.Functions.FundingProjection.Orchestrators;
+using SFA.DAS.Employer.Finance.Jobs.Infrastructure.Configuration;
 
 namespace SFA.DAS.Employer.Finance.Jobs.Functions.FundingProjection.Handlers;
 
@@ -11,6 +12,7 @@ public static class FundingProjectionOrchestrationHandler
     public static async Task<string> StartAsync(
         DurableTaskClient client,
         ImportLearnersCostEvent input,
+        FundingProjectionOptions options,
         ILogger logger,
         string correlationId)
     {
@@ -31,7 +33,7 @@ public static class FundingProjectionOrchestrationHandler
 
             var newInstanceId = await client.ScheduleNewOrchestrationInstanceAsync(
                 nameof(FundingProjectionOrchestrator),
-                input,
+                FundingProjectionOrchestratorInput.From(input, options),
                 new StartOrchestrationOptions { InstanceId = instanceId });
 
             logger.LogInformation(

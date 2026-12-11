@@ -10,26 +10,24 @@ namespace SFA.DAS.Employer.Finance.Jobs.Infrastructure.Services;
 public class EmployerFinanceJobsOuterService(IEmployerFinanceJobsOuterApiClient apiClient,
     ILogger<EmployerFinanceJobsOuterService> logger) : IEmployerFinanceJobsOuterService
 {
-    public async Task<ImportCommittedLearnersResponse> ImportCommittedLearnersAsync(long accountId, DateTime? lastSuccessfulImportDate, CancellationToken cancellationToken)
-    {
-        logger.LogInformation("Importing committed learners.");
+    public Task<ImportLearnersContextResponse> GetImportLearnersContextAsync(long accountId, CancellationToken cancellationToken) =>
+        GetAsync<ImportLearnersContextResponse>(new GetImportLearnersContextRequest(accountId), "get the import learners context", cancellationToken);
 
-        try
-        {
-            var response = await apiClient.PostWithResponseCodeAsync<ImportCommittedLearnersResponse>(
-                new ImportCommittedLearnersRequest(new ImportCommittedLearnersRequestData(accountId, lastSuccessfulImportDate)), cancellationToken);
+    public Task<CommittedApprenticeshipsResponse> GetCommittedApprenticeshipsAsync(long accountId, bool isTransferOut, DateTime? lastSuccessfulImportDate, int pageNumber, int pageSize, CancellationToken cancellationToken) =>
+        GetAsync<CommittedApprenticeshipsResponse>(
+            new GetCommittedApprenticeshipsRequest(accountId, isTransferOut, lastSuccessfulImportDate, pageNumber, pageSize),
+            $"get page {pageNumber} of committed apprenticeships",
+            cancellationToken);
 
-            EnsureSuccess(response, "import committed learners");
+    public Task<ImportLearnersBatchResponse> ProcessApprenticeshipsAsync(ProcessApprenticeshipsRequestData payload, CancellationToken cancellationToken) =>
+        PostAsync<ImportLearnersBatchResponse>(new ProcessApprenticeshipsRequest(payload), "process apprenticeships", cancellationToken);
 
-            return response.Body
-                ?? throw new InvalidOperationException("EmployerFinanceJobs API returned an empty response when importing committed learners.");
-        }
-        catch (Exception ex)
-        {
-            logger.LogWarning(ex, "Unable to get committed learners for ImportCommittedLearnersRequest from EmployerFinanceJobs API.");
-            throw;
-        }
-    }
+    public Task<List<ApprenticeshipPaymentSummary>> GetApprenticeshipsAwaitingPaymentAsync(long accountId, DateOnly paymentDate, CancellationToken cancellationToken) =>
+        GetAsync<List<ApprenticeshipPaymentSummary>>(
+            new GetApprenticeshipsAwaitingPaymentRequest(accountId, paymentDate), "get apprenticeships awaiting payment", cancellationToken);
+
+    public Task<ImportLearnersBatchResponse> ProcessAwaitingPaymentAsync(ProcessAwaitingPaymentRequestData payload, CancellationToken cancellationToken) =>
+        PostAsync<ImportLearnersBatchResponse>(new ProcessAwaitingPaymentRequest(payload), "process apprenticeships awaiting payment", cancellationToken);
 
     public async Task PostJobAsync(Guid jobId, PostJobRequestData payload, CancellationToken cancellationToken)
     {
@@ -45,6 +43,44 @@ public class EmployerFinanceJobsOuterService(IEmployerFinanceJobsOuterApiClient 
             logger.LogWarning(ex, "Unable to update job {JobId} from EmployerFinanceJobs API.", jobId);
             throw;
         }
+    }
+
+    private async Task<TResponse> GetAsync<TResponse>(IApiRequest request, string operation, CancellationToken cancellationToken)
+    {
+        try
+        {
+            var response = await apiClient.GetWithResponseCodeAsync<TResponse>(request, cancellationToken);
+
+            return GetBody(response, operation);
+        }
+        catch (Exception ex)
+        {
+            logger.LogWarning(ex, "Unable to {Operation} from EmployerFinanceJobs API.", operation);
+            throw;
+        }
+    }
+
+    private async Task<TResponse> PostAsync<TResponse>(IApiRequest request, string operation, CancellationToken cancellationToken)
+    {
+        try
+        {
+            var response = await apiClient.PostWithResponseCodeAsync<TResponse>(request, cancellationToken);
+
+            return GetBody(response, operation);
+        }
+        catch (Exception ex)
+        {
+            logger.LogWarning(ex, "Unable to {Operation} from EmployerFinanceJobs API.", operation);
+            throw;
+        }
+    }
+
+    private static TResponse GetBody<TResponse>(ApiResponse<TResponse> response, string operation)
+    {
+        EnsureSuccess(response, operation);
+
+        return response.Body
+            ?? throw new InvalidOperationException($"EmployerFinanceJobs API returned an empty response when trying to {operation}.");
     }
 
     private static void EnsureSuccess<TResponse>(ApiResponse<TResponse> response, string operation)

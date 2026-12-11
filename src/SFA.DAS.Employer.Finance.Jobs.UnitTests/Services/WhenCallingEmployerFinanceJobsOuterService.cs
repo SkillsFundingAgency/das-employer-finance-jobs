@@ -1,3 +1,4 @@
+using System.Collections.Generic;
 using System.Net;
 using System.Net.Http;
 using System.Threading;
@@ -24,62 +25,142 @@ public class WhenCallingEmployerFinanceJobsOuterService
     }
 
     [Test]
-    public async Task ImportCommittedLearnersAsync_WhenCalled_ShouldPostAccountRequest()
+    public async Task GetImportLearnersContextAsync_WhenCalled_ShouldGetTheContextForTheAccount()
     {
         // Arrange
-        var response = new ImportCommittedLearnersResponse { IsSuccessful = true };
-        SetupImport(new ApiResponse<ImportCommittedLearnersResponse>(response, HttpStatusCode.OK, string.Empty));
+        var response = new ImportLearnersContextResponse { PeriodEndPaymentDate = new DateOnly(2025, 11, 1) };
+        _apiClient
+            .Setup(c => c.GetWithResponseCodeAsync<ImportLearnersContextResponse>(
+                It.Is<GetImportLearnersContextRequest>(r => r.AccountId == 12345), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new ApiResponse<ImportLearnersContextResponse>(response, HttpStatusCode.OK, string.Empty));
 
         // Act
-        var result = await _service.ImportCommittedLearnersAsync(12345, new DateTime(2026, 1, 1, 0, 0, 0, DateTimeKind.Utc), CancellationToken.None);
+        var result = await _service.GetImportLearnersContextAsync(12345, CancellationToken.None);
 
         // Assert
-        result.Should().BeEquivalentTo(response);
-        _apiClient.Verify(client => client.PostWithResponseCodeAsync<ImportCommittedLearnersResponse>(
-            It.Is<ImportCommittedLearnersRequest>(request => request.Payload.AccountId == 12345),
-            CancellationToken.None), Times.Once);
+        result.Should().BeSameAs(response);
     }
 
     [Test]
-    public async Task ImportCommittedLearnersAsync_WhenAccountHasNeverBeenImported_ShouldPostNullLastSuccessfulImportDate()
+    public async Task GetCommittedApprenticeshipsAsync_WhenCalled_ShouldGetTheRequestedPage()
     {
         // Arrange
-        var response = new ImportCommittedLearnersResponse { IsSuccessful = true };
-        SetupImport(new ApiResponse<ImportCommittedLearnersResponse>(response, HttpStatusCode.OK, string.Empty));
+        var lastSuccessfulImportDate = new DateTime(2026, 1, 1, 0, 0, 0, DateTimeKind.Utc);
+        var response = new CommittedApprenticeshipsResponse { TotalApprenticeshipsFound = 150 };
+        _apiClient
+            .Setup(c => c.GetWithResponseCodeAsync<CommittedApprenticeshipsResponse>(
+                It.Is<GetCommittedApprenticeshipsRequest>(r =>
+                    r.AccountId == 12345 &&
+                    r.IsTransferOut &&
+                    r.LastSuccessfulImportDate == lastSuccessfulImportDate &&
+                    r.PageNumber == 2 &&
+                    r.PageSize == 100), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new ApiResponse<CommittedApprenticeshipsResponse>(response, HttpStatusCode.OK, string.Empty));
 
         // Act
-        await _service.ImportCommittedLearnersAsync(12345, null, CancellationToken.None);
+        var result = await _service.GetCommittedApprenticeshipsAsync(12345, true, lastSuccessfulImportDate, 2, 100, CancellationToken.None);
 
         // Assert
-        _apiClient.Verify(client => client.PostWithResponseCodeAsync<ImportCommittedLearnersResponse>(
-            It.Is<ImportCommittedLearnersRequest>(request =>
-                request.Payload.AccountId == 12345 &&
-                request.Payload.LastSuccessfulImportDate == null),
-            CancellationToken.None), Times.Once);
+        result.Should().BeSameAs(response);
+    }
+
+    [Test]
+    public async Task ProcessApprenticeshipsAsync_WhenCalled_ShouldPostTheBatch()
+    {
+        // Arrange
+        var payload = new ProcessApprenticeshipsRequestData(12345, null, [], [new CommittedApprenticeship { Id = 1 }]);
+        var response = new ImportLearnersBatchResponse { RecordsProcessed = 1 };
+        _apiClient
+            .Setup(c => c.PostWithResponseCodeAsync<ImportLearnersBatchResponse>(
+                It.Is<ProcessApprenticeshipsRequest>(r => r.Payload == payload), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new ApiResponse<ImportLearnersBatchResponse>(response, HttpStatusCode.OK, string.Empty));
+
+        // Act
+        var result = await _service.ProcessApprenticeshipsAsync(payload, CancellationToken.None);
+
+        // Assert
+        result.Should().BeSameAs(response);
+    }
+
+    [Test]
+    public async Task GetApprenticeshipsAwaitingPaymentAsync_WhenCalled_ShouldGetTheSummaries()
+    {
+        // Arrange
+        var paymentDate = new DateOnly(2025, 11, 1);
+        var response = new List<ApprenticeshipPaymentSummary> { new() { ApprenticeshipId = 1 } };
+        _apiClient
+            .Setup(c => c.GetWithResponseCodeAsync<List<ApprenticeshipPaymentSummary>>(
+                It.Is<GetApprenticeshipsAwaitingPaymentRequest>(r => r.AccountId == 12345 && r.PaymentDate == paymentDate), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new ApiResponse<List<ApprenticeshipPaymentSummary>>(response, HttpStatusCode.OK, string.Empty));
+
+        // Act
+        var result = await _service.GetApprenticeshipsAwaitingPaymentAsync(12345, paymentDate, CancellationToken.None);
+
+        // Assert
+        result.Should().BeSameAs(response);
+    }
+
+    [Test]
+    public async Task ProcessAwaitingPaymentAsync_WhenCalled_ShouldPostTheBatch()
+    {
+        // Arrange
+        var payload = new ProcessAwaitingPaymentRequestData(12345, new DateOnly(2025, 11, 1), [new ApprenticeshipPaymentSummary { ApprenticeshipId = 1 }]);
+        var response = new ImportLearnersBatchResponse { RecordsProcessed = 1 };
+        _apiClient
+            .Setup(c => c.PostWithResponseCodeAsync<ImportLearnersBatchResponse>(
+                It.Is<ProcessAwaitingPaymentRequest>(r => r.Payload == payload), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new ApiResponse<ImportLearnersBatchResponse>(response, HttpStatusCode.OK, string.Empty));
+
+        // Act
+        var result = await _service.ProcessAwaitingPaymentAsync(payload, CancellationToken.None);
+
+        // Assert
+        result.Should().BeSameAs(response);
     }
 
     [TestCase(HttpStatusCode.NotFound)]
     [TestCase(HttpStatusCode.InternalServerError)]
-    public async Task ImportCommittedLearnersAsync_WhenApiFails_ShouldThrow(HttpStatusCode statusCode)
+    [TestCase(HttpStatusCode.GatewayTimeout)]
+    public async Task ProcessApprenticeshipsAsync_WhenApiFails_ShouldThrowSoTheActivityIsRetried(HttpStatusCode statusCode)
     {
         // Arrange
-        SetupImport(new ApiResponse<ImportCommittedLearnersResponse>(null, statusCode, "error"));
+        _apiClient
+            .Setup(c => c.PostWithResponseCodeAsync<ImportLearnersBatchResponse>(It.IsAny<ProcessApprenticeshipsRequest>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new ApiResponse<ImportLearnersBatchResponse>(null, statusCode, "error"));
 
         // Act
-        var act = () => _service.ImportCommittedLearnersAsync(12345, new DateTime(2026, 1, 1, 0, 0, 0, DateTimeKind.Utc), CancellationToken.None);
+        var act = () => _service.ProcessApprenticeshipsAsync(new ProcessApprenticeshipsRequestData(12345, null, [], []), CancellationToken.None);
+
+        // Assert
+        (await act.Should().ThrowAsync<HttpRequestException>()).Which.StatusCode.Should().Be(statusCode);
+    }
+
+    [TestCase(HttpStatusCode.NotFound)]
+    [TestCase(HttpStatusCode.InternalServerError)]
+    public async Task GetCommittedApprenticeshipsAsync_WhenApiFails_ShouldThrow(HttpStatusCode statusCode)
+    {
+        // Arrange
+        _apiClient
+            .Setup(c => c.GetWithResponseCodeAsync<CommittedApprenticeshipsResponse>(It.IsAny<GetCommittedApprenticeshipsRequest>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new ApiResponse<CommittedApprenticeshipsResponse>(null, statusCode, "error"));
+
+        // Act
+        var act = () => _service.GetCommittedApprenticeshipsAsync(12345, false, null, 1, 100, CancellationToken.None);
 
         // Assert
         (await act.Should().ThrowAsync<HttpRequestException>()).Which.StatusCode.Should().Be(statusCode);
     }
 
     [Test]
-    public async Task ImportCommittedLearnersAsync_WhenResponseIsEmpty_ShouldThrow()
+    public async Task GetImportLearnersContextAsync_WhenResponseIsEmpty_ShouldThrow()
     {
         // Arrange
-        SetupImport(new ApiResponse<ImportCommittedLearnersResponse>(null, HttpStatusCode.OK, string.Empty));
+        _apiClient
+            .Setup(c => c.GetWithResponseCodeAsync<ImportLearnersContextResponse>(It.IsAny<GetImportLearnersContextRequest>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new ApiResponse<ImportLearnersContextResponse>(null, HttpStatusCode.OK, string.Empty));
 
         // Act
-        var act = () => _service.ImportCommittedLearnersAsync(12345, new DateTime(2026, 1, 1, 0, 0, 0, DateTimeKind.Utc), CancellationToken.None);
+        var act = () => _service.GetImportLearnersContextAsync(12345, CancellationToken.None);
 
         // Assert
         await act.Should().ThrowAsync<InvalidOperationException>();
@@ -114,12 +195,6 @@ public class WhenCallingEmployerFinanceJobsOuterService
         // Assert
         (await act.Should().ThrowAsync<HttpRequestException>()).Which.StatusCode.Should().Be(HttpStatusCode.NotFound);
     }
-
-    private void SetupImport(ApiResponse<ImportCommittedLearnersResponse> response) =>
-        _apiClient
-            .Setup(client => client.PostWithResponseCodeAsync<ImportCommittedLearnersResponse>(
-                It.IsAny<ImportCommittedLearnersRequest>(), It.IsAny<CancellationToken>()))
-            .ReturnsAsync(response);
 
     private void SetupPostJob(ApiResponse<object> response) =>
         _apiClient

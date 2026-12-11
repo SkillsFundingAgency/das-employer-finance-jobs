@@ -2,6 +2,7 @@ using System.Diagnostics.CodeAnalysis;
 using HMRC.ESFA.Levy.Api.Client;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Options;
 using SFA.DAS.ActiveDirectory;
 using SFA.DAS.Api.Common.Infrastructure;
@@ -75,6 +76,7 @@ public static class ServiceRegistrationExtensions
     {
         services.AddHttpClient();
 
+        services.TryAddSingleton(TimeProvider.System);
         services.AddScoped<IEmployerFinanceJobsOuterService, EmployerFinanceJobsOuterService>();
         services.AddOuterApiClient<IEmployerFinanceJobsOuterApiClient, EmployerFinanceJobsOuterApiClient, EmployerFinanceJobsOuterApiConfiguration>();
     }
