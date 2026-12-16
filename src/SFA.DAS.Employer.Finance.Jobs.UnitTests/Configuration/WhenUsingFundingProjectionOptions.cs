@@ -15,7 +15,7 @@ public class WhenUsingFundingProjectionOptions
     [TestCase(null, FundingProjectionOptions.DefaultBatchSize)]
     [TestCase(-1, FundingProjectionOptions.DefaultBatchSize)]
     [TestCase(25, 25)]
-    [TestCase(1000, 200)]
+    [TestCase(5000, 1000)]
     public void Then_Batch_Size_Is_Bounded(int? configuredValue, int expectedValue) =>
         FundingProjectionOptions.GetBatchSizeOrDefault(configuredValue).Should().Be(expectedValue);
 
@@ -37,7 +37,7 @@ public class WhenUsingFundingProjectionOptions
     public void Then_The_Orchestrator_Input_Carries_The_Bounded_Options()
     {
         var importEvent = new ImportLearnersCostEvent(Guid.NewGuid(), 12345, new DateTime(2026, 1, 1, 0, 0, 0, DateTimeKind.Utc));
-        var options = new FundingProjectionOptions { ApprenticeshipPageSize = 0, BatchSize = 1000, MaxConcurrentBatches = 3 };
+        var options = new FundingProjectionOptions { ApprenticeshipPageSize = 0, BatchSize = 5000, MaxConcurrentBatches = 3 };
 
         var input = FundingProjectionOrchestratorInput.From(importEvent, options);
 
@@ -46,7 +46,7 @@ public class WhenUsingFundingProjectionOptions
             importEvent.AccountId,
             importEvent.LastSuccessfulImportDate,
             FundingProjectionOptions.DefaultApprenticeshipPageSize,
-            200,
+            1000,
             3));
     }
 }

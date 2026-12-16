@@ -144,6 +144,38 @@ public class FundingProjectionOrchestratorWhenRunning
     }
 
     [Test]
+    public async Task Then_Batches_Are_Processed_While_The_Remaining_Pages_Are_Still_Being_Listed()
+    {
+        // Arrange
+        _input = _input with { ApprenticeshipPageSize = 10, BatchSize = 10 };
+        var apprenticeships = CreateApprenticeships(1, 20);
+        var secondPage = new TaskCompletionSource<CommittedApprenticeshipsResponse>();
+        _context
+            .Setup(x => x.CallActivityAsync<CommittedApprenticeshipsResponse>(
+                nameof(FundingProjectionActivities.GetCommittedApprenticeshipsActivity),
+                It.Is<GetCommittedApprenticeshipsActivityInput>(i => !i.IsTransferOut),
+                It.IsAny<TaskOptions>()))
+            .Returns((TaskName _, object input, TaskOptions _) => ((GetCommittedApprenticeshipsActivityInput)input).PageNumber == 1
+                ? Task.FromResult(new CommittedApprenticeshipsResponse { TotalApprenticeshipsFound = 20, Apprenticeships = [.. apprenticeships.Take(10)] })
+                : secondPage.Task);
+        var batches = CaptureProcessApprenticeships();
+
+        // Act
+        var run = CreateOrchestrator().Run(_context.Object);
+
+        // Assert
+        batches.Should().ContainSingle()
+            .Which.Apprenticeships.Select(a => a.Id).Should().BeEquivalentTo(Enumerable.Range(1, 10).Select(i => (long)i));
+        run.IsCompleted.Should().BeFalse();
+
+        secondPage.SetResult(new CommittedApprenticeshipsResponse { TotalApprenticeshipsFound = 20, Apprenticeships = [.. apprenticeships.Skip(10)] });
+        await run;
+
+        batches.Should().HaveCount(2);
+        VerifyJobPosted(payload => payload.JobState == "Completed" && payload.TotalRecordsLastRun == 20);
+    }
+
+    [Test]
     public async Task Then_A_Batch_That_Fails_After_Retries_Fails_The_Job_But_The_Other_Batches_Still_Run()
     {
         // Arrange

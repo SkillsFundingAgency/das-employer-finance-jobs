@@ -36,28 +36,11 @@ public class FundingProjectionOrchestrator(ILogger<FundingProjectionOrchestrator
             var importContext = await context.CallActivityAsync<ImportLearnersContextResponse>(
                 nameof(FundingProjectionActivities.GetImportLearnersContextActivity), input.AccountId, RetryOptions);
 
-            var apprenticeships = new List<CommittedApprenticeship>();
-            apprenticeships.AddRange(await GetCommittedApprenticeships(context, input, isTransferOut: false));
-            apprenticeships.AddRange(await GetCommittedApprenticeships(context, input, isTransferOut: true));
-
-            replaySafeLogger.LogInformation(
-                "Found {ApprenticeshipCount} committed apprenticeships for AccountId {AccountId}",
-                apprenticeships.Count,
-                input.AccountId);
-
-            await ProcessInBatches(
-                apprenticeships,
-                input,
-                batch => context.CallActivityAsync<ImportLearnersBatchResponse>(
-                    nameof(FundingProjectionActivities.ProcessApprenticeshipsActivity),
-                    new ProcessApprenticeshipsRequestData(input.AccountId, importContext.PeriodEndPaymentDate, importContext.ProviderPaymentPriorities, batch),
-                    RetryOptions),
-                totals,
-                replaySafeLogger);
+            var importedApprenticeshipIds = await ImportCommittedApprenticeships(context, input, importContext, totals, replaySafeLogger);
 
             if (importContext.PeriodEndPaymentDate is { } paymentDate)
             {
-                await ProcessSummariesAwaitingPayment(context, input, paymentDate, apprenticeships, totals, replaySafeLogger);
+                await ProcessSummariesAwaitingPayment(context, input, paymentDate, importedApprenticeshipIds, totals, replaySafeLogger);
             }
         }
         catch (Exception exception)
@@ -100,36 +83,88 @@ public class FundingProjectionOrchestrator(ILogger<FundingProjectionOrchestrator
             totals.FailedBatches);
     }
 
-    private static async Task<List<CommittedApprenticeship>> GetCommittedApprenticeships(
+    // Pages are listed and batches processed side by side, sharing the MaxConcurrentBatches slots, so processing
+    // starts as soon as the first page arrives rather than after every page has been listed
+    private static async Task<HashSet<long>> ImportCommittedApprenticeships(
         TaskOrchestrationContext context,
         FundingProjectionOrchestratorInput input,
-        bool isTransferOut)
+        ImportLearnersContextResponse importContext,
+        ImportTotals totals,
+        ILogger replaySafeLogger)
     {
-        Task<CommittedApprenticeshipsResponse> GetPage(int pageNumber) =>
-            context.CallActivityAsync<CommittedApprenticeshipsResponse>(
-                nameof(FundingProjectionActivities.GetCommittedApprenticeshipsActivity),
-                new GetCommittedApprenticeshipsActivityInput(input.AccountId, isTransferOut, input.LastSuccessfulImportDate, pageNumber, input.ApprenticeshipPageSize),
-                RetryOptions);
+        var pendingPages = new Queue<GetCommittedApprenticeshipsActivityInput>([FirstPage(input, isTransferOut: false), FirstPage(input, isTransferOut: true)]);
+        var activePages = new List<(GetCommittedApprenticeshipsActivityInput Page, Task<CommittedApprenticeshipsResponse> Task)>();
+        var activeBatches = new List<(int Size, Task<ImportLearnersBatchResponse> Task)>();
+        var unbatched = new List<CommittedApprenticeship>();
+        var importedApprenticeshipIds = new HashSet<long>();
 
-        var firstPage = await GetPage(1);
-        var apprenticeships = new List<CommittedApprenticeship>(firstPage.Apprenticeships);
-
-        var totalPages = (int)Math.Ceiling((double)firstPage.TotalApprenticeshipsFound / input.ApprenticeshipPageSize);
-
-        foreach (var pageNumbers in Enumerable.Range(2, Math.Max(totalPages - 1, 0)).Chunk(input.MaxConcurrentBatches))
+        while (pendingPages.Count > 0 || activePages.Count > 0 || unbatched.Count > 0 || activeBatches.Count > 0)
         {
-            var pages = await Task.WhenAll(pageNumbers.Select(GetPage));
-            apprenticeships.AddRange(pages.SelectMany(p => p.Apprenticeships));
+            var listingFinished = pendingPages.Count == 0 && activePages.Count == 0;
+
+            // Batches take free slots first, so listing only gets ahead of processing by a batch's worth of learners
+            while (activePages.Count + activeBatches.Count < input.MaxConcurrentBatches &&
+                   (unbatched.Count >= input.BatchSize || (listingFinished && unbatched.Count > 0)))
+            {
+                var batch = unbatched.Take(input.BatchSize).ToList();
+                unbatched.RemoveRange(0, batch.Count);
+                activeBatches.Add((batch.Count, context.CallActivityAsync<ImportLearnersBatchResponse>(
+                    nameof(FundingProjectionActivities.ProcessApprenticeshipsActivity),
+                    new ProcessApprenticeshipsRequestData(input.AccountId, importContext.PeriodEndPaymentDate, importContext.ProviderPaymentPriorities, batch),
+                    RetryOptions)));
+            }
+
+            while (activePages.Count + activeBatches.Count < input.MaxConcurrentBatches && pendingPages.Count > 0)
+            {
+                var page = pendingPages.Dequeue();
+                activePages.Add((page, context.CallActivityAsync<CommittedApprenticeshipsResponse>(
+                    nameof(FundingProjectionActivities.GetCommittedApprenticeshipsActivity), page, RetryOptions)));
+            }
+
+            var completedTask = await Task.WhenAny(activePages.Select(p => (Task)p.Task).Concat(activeBatches.Select(b => b.Task)));
+
+            var completedPage = activePages.FirstOrDefault(p => p.Task == completedTask);
+            if (completedPage.Task is null)
+            {
+                var completedBatch = activeBatches.First(b => b.Task == completedTask);
+                activeBatches.Remove(completedBatch);
+                await ObserveBatch(completedBatch, input, totals, replaySafeLogger);
+                continue;
+            }
+
+            activePages.Remove(completedPage);
+            var response = await completedPage.Task;
+
+            if (completedPage.Page.PageNumber == 1)
+            {
+                var totalPages = (int)Math.Ceiling((double)response.TotalApprenticeshipsFound / input.ApprenticeshipPageSize);
+                foreach (var pageNumber in Enumerable.Range(2, Math.Max(totalPages - 1, 0)))
+                {
+                    pendingPages.Enqueue(completedPage.Page with { PageNumber = pageNumber });
+                }
+
+                replaySafeLogger.LogInformation(
+                    "Found {ApprenticeshipCount} committed apprenticeships (IsTransferOut {IsTransferOut}) for AccountId {AccountId}",
+                    response.TotalApprenticeshipsFound,
+                    completedPage.Page.IsTransferOut,
+                    input.AccountId);
+            }
+
+            unbatched.AddRange(response.Apprenticeships);
+            importedApprenticeshipIds.UnionWith(response.Apprenticeships.Select(a => a.Id));
         }
 
-        return apprenticeships;
+        return importedApprenticeshipIds;
     }
+
+    private static GetCommittedApprenticeshipsActivityInput FirstPage(FundingProjectionOrchestratorInput input, bool isTransferOut) =>
+        new(input.AccountId, isTransferOut, input.LastSuccessfulImportDate, 1, input.ApprenticeshipPageSize);
 
     private static async Task ProcessSummariesAwaitingPayment(
         TaskOrchestrationContext context,
         FundingProjectionOrchestratorInput input,
         DateOnly paymentDate,
-        List<CommittedApprenticeship> importedApprenticeships,
+        HashSet<long> importedApprenticeshipIds,
         ImportTotals totals,
         ILogger replaySafeLogger)
     {
@@ -139,7 +174,6 @@ public class FundingProjectionOrchestrator(ILogger<FundingProjectionOrchestrator
             RetryOptions) ?? [];
 
         // The apprenticeships just imported already have this period end's payment, so only the rest are checked
-        var importedApprenticeshipIds = importedApprenticeships.Select(a => a.Id).ToHashSet();
         var summariesAwaitingPayment = summaries
             .Where(s => !importedApprenticeshipIds.Contains(s.ApprenticeshipId))
             .ToList();
@@ -196,9 +230,18 @@ public class FundingProjectionOrchestrator(ILogger<FundingProjectionOrchestrator
         var completedBatch = activeBatches.First(b => b.Task == completedTask);
         activeBatches.Remove(completedBatch);
 
+        await ObserveBatch(completedBatch, input, totals, replaySafeLogger);
+    }
+
+    private static async Task ObserveBatch(
+        (int Size, Task<ImportLearnersBatchResponse> Task) completedBatch,
+        FundingProjectionOrchestratorInput input,
+        ImportTotals totals,
+        ILogger replaySafeLogger)
+    {
         try
         {
-            var result = await completedTask;
+            var result = await completedBatch.Task;
             totals.RecordsProcessed += result.RecordsProcessed;
             totals.FailedRecords += result.FailedRecordsCount;
 
