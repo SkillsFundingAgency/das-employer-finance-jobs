@@ -3,7 +3,7 @@ namespace SFA.DAS.Employer.Finance.Jobs.Infrastructure.Configuration;
 public class FundingProjectionOptions
 {
     public const int DefaultApprenticeshipPageSize = 500;
-    public const int DefaultBatchSize = 500;
+    public const int DefaultBatchSize = 100;
     public const int DefaultMaxConcurrentBatches = 5;
     public const int DefaultHistoryRetentionHours = 24;
 
