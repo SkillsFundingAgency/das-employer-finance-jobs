@@ -5,6 +5,10 @@ namespace SFA.DAS.Employer.Finance.Jobs.Infrastructure.Interfaces;
 
 public interface IEmployerFinanceJobsOuterService
 {
-    Task<ImportCommittedLearnersResponse> ImportCommittedLearnersAsync(long accountId, DateTime? lastSuccessfulImportDate, CancellationToken cancellationToken);
+    Task<ImportLearnersContextResponse> GetImportLearnersContextAsync(long accountId, CancellationToken cancellationToken);
+    Task<CommittedApprenticeshipsResponse> GetCommittedApprenticeshipsAsync(long accountId, bool isTransferOut, DateTime? lastSuccessfulImportDate, int pageNumber, int pageSize, CancellationToken cancellationToken);
+    Task<ImportLearnersBatchResponse> ProcessApprenticeshipsAsync(ProcessApprenticeshipsRequestData payload, CancellationToken cancellationToken);
+    Task<List<ApprenticeshipPaymentSummary>> GetApprenticeshipsAwaitingPaymentAsync(long accountId, DateOnly paymentDate, CancellationToken cancellationToken);
+    Task<ImportLearnersBatchResponse> ProcessAwaitingPaymentAsync(ProcessAwaitingPaymentRequestData payload, CancellationToken cancellationToken);
     Task PostJobAsync(Guid jobId, PostJobRequestData payload, CancellationToken cancellationToken);
 }

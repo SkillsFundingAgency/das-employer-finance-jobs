@@ -4,6 +4,7 @@ using Microsoft.DurableTask.Client;
 using Microsoft.Extensions.Logging;
 using SFA.DAS.Employer.Finance.Jobs.Functions.FundingProjection.Handlers;
 using SFA.DAS.Employer.Finance.Jobs.Functions.FundingProjection.Models;
+using SFA.DAS.Employer.Finance.Jobs.Infrastructure.Configuration;
 using SFA.DAS.Employer.Finance.Jobs.UnitTests.Helpers;
 
 namespace SFA.DAS.Employer.Finance.Jobs.UnitTests.Handlers;
@@ -11,6 +12,7 @@ namespace SFA.DAS.Employer.Finance.Jobs.UnitTests.Handlers;
 public class WhenStartingFundingProjectionOrchestration
 {
     private readonly ImportLearnersCostEvent _input = new(Guid.NewGuid(), 12345, new DateTime(2026, 1, 1, 0, 0, 0, DateTimeKind.Utc));
+    private readonly FundingProjectionOptions _options = new() { ApprenticeshipPageSize = 200, BatchSize = 25, MaxConcurrentBatches = 3 };
     private string _instanceId;
     private Mock<FakeDurableTaskClient> _client;
 
@@ -33,7 +35,7 @@ public class WhenStartingFundingProjectionOrchestration
     {
         _client.Setup(c => c.GetInstanceAsync(_instanceId, false, default)).ReturnsAsync((OrchestrationMetadata)null);
 
-        await FundingProjectionOrchestrationHandler.StartAsync(_client.Object, _input, Mock.Of<ILogger>(), "correlation");
+        await FundingProjectionOrchestrationHandler.StartAsync(_client.Object, _input, _options, Mock.Of<ILogger>(), "correlation");
 
         VerifyScheduled(Times.Once());
     }
@@ -46,7 +48,7 @@ public class WhenStartingFundingProjectionOrchestration
         _client.Setup(c => c.GetInstanceAsync(_instanceId, false, default))
             .ReturnsAsync(OrchestrationMetadataHelper.Create(_instanceId, status));
 
-        await FundingProjectionOrchestrationHandler.StartAsync(_client.Object, _input, Mock.Of<ILogger>(), "correlation");
+        await FundingProjectionOrchestrationHandler.StartAsync(_client.Object, _input, _options, Mock.Of<ILogger>(), "correlation");
 
         VerifyScheduled(Times.Once());
     }
@@ -59,7 +61,7 @@ public class WhenStartingFundingProjectionOrchestration
         _client.Setup(c => c.GetInstanceAsync(_instanceId, false, default))
             .ReturnsAsync(OrchestrationMetadataHelper.Create(_instanceId, status));
 
-        await FundingProjectionOrchestrationHandler.StartAsync(_client.Object, _input, Mock.Of<ILogger>(), "correlation");
+        await FundingProjectionOrchestrationHandler.StartAsync(_client.Object, _input, _options, Mock.Of<ILogger>(), "correlation");
 
         VerifyScheduled(Times.Never());
     }
@@ -67,7 +69,7 @@ public class WhenStartingFundingProjectionOrchestration
     private void VerifyScheduled(Times times) =>
         _client.Verify(c => c.ScheduleNewOrchestrationInstanceAsync(
             It.Is<TaskName>(n => n.Name == "FundingProjectionOrchestrator"),
-            _input,
+            It.Is<object>(o => o.Equals(new FundingProjectionOrchestratorInput(_input.JobId, _input.AccountId, _input.LastSuccessfulImportDate, 200, 25, 3))),
             It.Is<StartOrchestrationOptions>(o => o.InstanceId == _instanceId),
             It.IsAny<CancellationToken>()), times);
 }

@@ -12,8 +12,14 @@
   "extensions": {
     "durableTask": {
       "hubName": "FundingProjectionHub",
+      "extendedSessionsEnabled": true,
+      "extendedSessionIdleTimeoutInSeconds": 10,
+      "maxConcurrentOrchestratorFunctions": 10000000,
+      "maxConcurrentActivityFunctions": 10,
       "storageProvider": {
-        "connectionName": "AzureWebJobsStorage"
+        "connectionName": "AzureWebJobsStorage",
+        "controlQueueBufferThreshold": 1000,
+        "partitionCount": 16
       }
     }
   }
